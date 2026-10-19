@@ -202,6 +202,140 @@ This is added to the config json with a name to use with the AI. You can use the
    ...
 ```
 
+## Working with probe methods
+
+The data tools let an agent look at a 4D application. The method whitelist lets it *run code inside* one. In practice that is how this server gets used most: the agent writes a small project method — a probe — runs it against real data, reads what came back, and adjusts. The loop is:
+
+1. **Write** a project method in the host. The agent writes the code; you, or the agent with file access to the project, put it in `Project/Sources/Methods/`.
+2. **Share it.** Set *Shared with components and host* (`//%attributes = {"shared":true}` on the first line of the `.4dm`). Skip this and the call fails with `INTERNAL` — see [Exposing 4D Methods](#exposing-4d-methods).
+3. **Whitelist it.** Add an entry to `METHOD_WHITELIST` in `4D-mcp-config.pref` (see [Defining methods in METHOD_WHITELIST](#defining-methods-in-method_whitelist)). The agent can confirm it is live: the action appears in `4d_get_schema_digest`'s `callable_actions`.
+4. **Run it** with `4d_call_method`.
+5. **Check both halves of the result:** the method's return value, *and* the data it wrote, read back independently with `4d_query_entities` / `4d_get_entity`. A method that says it updated 40 records and a query that finds 40 updated records are two different pieces of evidence.
+6. Edit the method and go again.
+
+Two rules hold for every probe:
+
+- **Return a structured object, not just side effects.** `call_method` hands back whatever the method returns, so make that an account of what happened: `{read; created; updated; skipped; errors}`, a list of mismatches, a pass/fail summary. An agent can reason about `{updated: 38, skipped: 2, errors: [...]}`; it cannot reason about a method that returned nothing and changed something.
+- **Run probes on a development or copied datafile, never production.** Every authenticated token — including a read-only one — can call every whitelisted method (see [Tokens & capabilities](#tokens--capabilities)). A probe that writes is a write path open to anyone holding a bearer. Take whitelist entries out when the work is done.
+
+The same loop supports four kinds of work.
+
+### Tests that report pass/fail
+
+A test method runs its cases and returns the results as data, so the agent reads the outcome rather than a log:
+
+```4d
+//%attributes = {"shared":true}
+// TEST_TaxCalc — exposed as "test_tax_calc"
+#DECLARE() : Object
+var $out : Object
+var $case : Object
+var $got : Real
+$out:=New object("passed"; 0; "failed"; 0; "failures"; New collection)
+
+For each ($case; New collection(\
+    New object("amount"; 100; "state"; "OK"; "expect"; 4.5); \
+    New object("amount"; 0; "state"; "OK"; "expect"; 0); \
+    New object("amount"; 100; "state"; "TX"; "expect"; 6.25)))
+	$got:=Tax_Calc($case.amount; $case.state)
+	If ($got=$case.expect)
+		$out.passed+=1
+	Else 
+		$out.failed+=1
+		$out.failures.push(New object("case"; $case; "got"; $got))
+	End if 
+End for each 
+
+return $out
+```
+
+`4d_call_method("test_tax_calc")` → `{passed: 2, failed: 1, failures: [{case: {...}, got: 4.5}]}`. The agent fixes `Tax_Calc` and calls again until `failed` is 0.
+
+### Characterizing existing code against a real datafile
+
+This is the use that justifies the whole thing. When you inherit a 4D application whose behavior is undocumented — or whose source you don't have — the stored data is the specification. Every invoice in the datafile is a record of what the old code computed. A probe recomputes the value from the record's inputs and compares it to what's stored, across every record:
+
+```4d
+//%attributes = {"shared":true}
+// PROBE_InvoiceTotals — exposed as "probe_invoice_totals"
+#DECLARE($limit : Integer) : Object
+var $out : Object
+var $inv : cs.InvoiceEntity
+var $calc : Real
+$out:=New object("read"; 0; "matched"; 0; "mismatched"; 0; "samples"; New collection)
+
+For each ($inv; ds.Invoice.all())
+	$out.read+=1
+	$calc:=Invoice_RecalcTotal($inv)  // the agent's reconstruction of the rule
+	If (Abs($calc-$inv.total)<0.005)
+		$out.matched+=1
+	Else 
+		$out.mismatched+=1
+		If ($out.samples.length<$limit)
+			$out.samples.push(New object("id"; $inv.ID; "stored"; $inv.total; "calc"; $calc))
+		End if 
+	End if 
+End for each 
+
+return $out
+```
+
+The agent runs it, pulls a few of the `samples` with `4d_get_entity` to see what they have in common, refines `Invoice_RecalcTotal`, and runs it again. Each pass shrinks the mismatch set. What is left at the end is the interesting part: either a rule the reconstruction still hasn't captured, or a bug in the original code. On one engagement, rebuilt invoice calculations were run against roughly 23,600 real invoices; the residual mismatches clustered on invoices with returns and turned out to be a cost bug in the legacy system, not in the reconstruction.
+
+This is read-only work, which makes it the safest kind of probe — but it still runs with access to every record, so it still belongs on a copy.
+
+### Developing new code
+
+The same loop works forwards. The agent writes the new method, a probe that exercises it against real records, and iterates on the result. For code that writes, return the before-and-after so the agent can check the change without trusting the method's own report:
+
+```4d
+//%attributes = {"shared":true}
+// PROBE_ApplyPricing — exposed as "probe_apply_pricing"
+#DECLARE($orderID : Integer) : Object
+var $order : cs.WorkOrderEntity
+$order:=ds.WorkOrder.get($orderID)
+If ($order=Null)
+	return New object("errors"; New collection("no work order "+String($orderID)))
+End if 
+var $before : Real
+$before:=$order.price
+Pricing_Apply($order)  // the method under development
+return New object("id"; $orderID; "before"; $before; "after"; $order.price; "saved"; $order.save().success)
+```
+
+Then `4d_get_entity("WorkOrder", <id>)` confirms the stored price matches `after`. Seeding a demo or test datafile is the same pattern at scale: a probe that creates records and returns `{created; skipped; errors}`.
+
+### Code that runs in a form
+
+Form code is the hardest to test from outside, because it is written to run with a form loaded. A probe can load the form itself and capture it as an image with `FORM SCREENSHOT`, which gives the agent something to look at.
+
+What 4D's documentation establishes about this:
+
+- `FORM SCREENSHOT(formPict)` captures the current page of a form that is executing **or was loaded with `FORM LOAD`** — the form doesn't need to be open in a window. The picture includes the objects' current field and variable values, subforms, and the whole form regardless of window size. This syntax **works only with input forms**.
+- `FORM SCREENSHOT({aTable;} formName; formPict {; pageNum})` captures a form *as it appears in the Form editor* — the design, not live values. It works for table and project forms, page 1 by default.
+- Web areas are not rendered in either syntax.
+- When `FORM LOAD` is called outside a print job (offscreen), **form events are not executed** — `On Load` doesn't run — so a probe that wants the form populated has to set the form's data itself before the screenshot. Call `FORM UNLOAD` when done.
+- `FORM SCREENSHOT` and `FORM LOAD` are **not thread-safe**, so they cannot run in a preemptive process. `call_method` runs in a web process. Per 4D's [preemptive web processes](https://developer.4d.com/docs/WebServer/preemptiveWeb) table, web processes are cooperative when the host runs interpreted, but in compiled mode they follow the web setting — and with scalable sessions they are preemptive. On a compiled host, do the form work in a cooperative process (a worker started with `CALL WORKER`, say) rather than in the method `call_method` invokes directly.
+
+`call_method` returns JSON, not pictures, so the probe writes the image to disk and returns where it put it:
+
+```4d
+//%attributes = {"shared":true}
+// PROBE_InvoiceForm — exposed as "probe_invoice_form"
+#DECLARE($invoiceID : Integer) : Object
+var $pict : Picture
+var $path : Text
+Form_SetUpInvoice($invoiceID)  // whatever the form's On Load would normally do
+FORM LOAD([Invoice]; "Input")
+FORM SCREENSHOT($pict)
+FORM UNLOAD
+$path:=Get 4D folder(Logs folder)+"probe_invoice_"+String($invoiceID)+".png"
+WRITE PICTURE FILE($path; $pict; ".png")
+return New object("id"; $invoiceID; "image"; $path)
+```
+
+An agent with file access to that machine opens the PNG and checks the layout and the values on it; the record behind it is still there to cross-check with `4d_get_entity`.
+
 ## Tokens & capabilities
 
 Every request carries a Bearer token, which `MCP_Auth` resolves to a capability object:
