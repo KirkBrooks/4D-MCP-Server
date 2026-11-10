@@ -30,7 +30,16 @@ Function digest($cap : Object) : Object
 		$result.dataclasses.push(This._dataclassDigest($name; $respect; $exposed))
 	End for each
 	$result.callable_actions:=This._callableActions()
+	$result.host:=This._host()
 	return $result
+
+Function _host() : Object
+	// _host: which 4D instance answered — host structure and data file names
+	// (names only, never paths). Lets a client with several 4D registrations
+	// confirm each one points at the database it expects.
+	return New object(\
+		"structure"; File(Structure file(*); fk platform path).name; \
+		"data"; File(Data file; fk platform path).name)
 
 // exposedDataclasses: the set of dataclass names the server config exposes,
 // returned in the datastore's canonical casing. Precedence (config comments in

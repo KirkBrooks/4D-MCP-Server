@@ -62,6 +62,7 @@ Function runAll() : Object
 	$res:=This._call($FULL; "get_schema_digest"; New object)
 	This._ok($r; "schema_digest_full_200"; ($res.status=200) && ($res.env.ok=True))
 	This._ok($r; "schema_digest_full_2_dataclasses"; ($res.env.data.dataclasses.length=2))
+	This._ok($r; "schema_digest_host_structure"; ($res.env.data.host.structure=File(Structure file(*); fk platform path).name))
 
 	// 2. schema digest (ro) -> Customer only
 	$res:=This._call($RO; "get_schema_digest"; New object)

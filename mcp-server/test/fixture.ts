@@ -46,6 +46,7 @@ const CANNED: Record<string, unknown> = {
           purpose: "Count orders",
         },
       ],
+      host: { structure: "Shop", data: "Shop_test" },
     },
   },
   query_entities: {

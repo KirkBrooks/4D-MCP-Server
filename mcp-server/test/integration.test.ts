@@ -62,6 +62,7 @@ describe("live: discovery", () => {
     assert.ok(names.includes("Customer") && names.includes("Order"), `got ${names}`);
     const actions = digest.callable_actions.map((a: { name: string }) => a.name);
     assert.ok(actions.includes("ping"), `got ${actions}`);
+    assert.equal(typeof digest.host?.structure, "string", "digest.host.structure missing");
   });
 });
 

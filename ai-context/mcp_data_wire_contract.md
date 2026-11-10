@@ -157,9 +157,12 @@ YAML/JSON digest shape from the `4d-catalog` workflow.
       "return": "object",
       "purpose": "Count orders, optionally filtered by status"
     }
-  ]
+  ],
+  "host": { "structure": "Shop", "data": "Shop_test" }
 }
 ```
+
+`host` names the 4D instance that answered: the host structure file name and data file name, without extension and never as paths. A client registered against several 4D instances uses it to confirm each registration reaches the database it expects. Additive within v1.
 
 `callable_actions` lists every entry of the server's `METHOD_WHITELIST` as client-facing specs — the underlying host method name is never included. It is **not** narrowed by the token, so all tokens see the same list. Empty only when `call_method` is disabled server-side (`ALLOW_CALL_METHOD` false) or the whitelist is empty.
 

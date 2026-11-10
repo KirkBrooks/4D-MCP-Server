@@ -161,6 +161,7 @@ describe("MCP tool layer", () => {
     const parsed = JSON.parse(resultText(result));
     assert.equal(parsed.dataclasses[0].name, "Customer");
     assert.equal(parsed.callable_actions[0].name, "order_count");
+    assert.equal(parsed.host.structure, "Shop");
     await client.close();
     await server.close();
   });

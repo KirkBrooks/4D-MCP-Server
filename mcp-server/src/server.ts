@@ -61,8 +61,9 @@ export function buildServer(client: FourDClient): McpServer {
       title: "Get 4D schema digest",
       description:
         "Describe the 4D data this token can reach: readable dataclasses (fields, " +
-        "primary keys, relations) and the callable actions available to 4d_call_method. " +
-        "Call this first to learn the schema.",
+        "primary keys, relations), the callable actions available to 4d_call_method, and " +
+        "'host' (structure and data file names) identifying which 4D database answered. " +
+        "Call this first to learn the schema and confirm you reached the intended database.",
       inputSchema: {},
     },
     async () => run(async () => ok((await client.getSchemaDigest()).data)),
