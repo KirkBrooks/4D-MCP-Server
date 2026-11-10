@@ -54,7 +54,11 @@ If (Bool($status.success))
 	return New object("success"; True; "port"; $port; "message"; "MCP web server started")
 End if 
 
+// Most common cause: another 4D instance (or app) already holds the port —
+// every host's config starts at 8044. Name the port and the file to change.
+var $configFile : Text
+$configFile:=Folder(fk database folder; *).file("Project/Sources/4D-mcp-config.pref").platformPath
 var $reason : Text
-$reason:=JSON Stringify($status.errors)
-log_worker("MCP web server FAILED to start on port "+String($port)+": "+$reason+Char(Line feed))
+$reason:="MCP web server FAILED to start on port "+String($port)+". Port may already be in use by another 4D instance — set a different HTTP_PORT in "+$configFile+" and restart. 4D errors: "+JSON Stringify($status.errors)
+log_worker($reason+Char(Line feed))
 return New object("success"; False; "port"; $port; "message"; $reason)
