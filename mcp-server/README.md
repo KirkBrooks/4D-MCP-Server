@@ -106,8 +106,8 @@ from the wrong database. Check `host` in `4d_get_schema_digest`.
 | `AUTH_DENIED: Missing or invalid token` | The component doesn't know the token. Check `FOURD_MCP_TOKEN` in the registration in use. Claude Code prefers a project's `.mcp.json` over your user-level entry of the same name; `claude mcp get 4d-data` shows which one applies. |
 | `CAP_DENIED: HTTPS is required` | `REQUIRE_HTTPS` is `true`, the shipped default. Set it to `false` in the host's config for plain HTTP on your own machine. |
 | `CAP_DENIED: Access denied` | The config doesn't expose the table, or the token doesn't cover it. |
-| `CAP_DENIED: Read` / `Write` / `Delete access is disabled in server config` | That verb is off in the host's config. |
-| `CAP_DENIED: Action not enabled in server config` | `ALLOW_CALL_METHOD` is off, or the method isn't in `METHOD_WHITELIST`. |
+| `CAP_DENIED: ... disabled in server config` | That verb, or method calls altogether, is off in the host's config. |
+| `CAP_DENIED: Action not enabled in server config` | The method isn't in `METHOD_WHITELIST`. |
 | `TRANSPORT: ...` | Nothing answered on that URL, or the reply wasn't a contract envelope. |
 
 ## Tests

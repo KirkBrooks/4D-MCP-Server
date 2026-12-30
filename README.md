@@ -344,7 +344,7 @@ Every request carries a Bearer token, which `MCP_Auth` resolves to a capability 
 
 - **`read`/`write`** are either the wildcard `"*"` (every dataclass the deployment config exposes) or an explicit list of dataclass names. An absent verb normalizes to no access.
 
-**A capability covers data access only.** It says nothing about `call_method`: there is no `call` grant, and a token needs none. Which methods are reachable is settled entirely by `ALLOW_CALL_METHOD` + `METHOD_WHITELIST` (see [Exposing 4D Methods](#exposing-4d-methods)), and that answer is the same for every valid token. The one failure you can get is `CAP_DENIED: Action not enabled in server config`, which always means the deployment gate, never the caller.
+**A capability covers data access only.** It says nothing about `call_method`: there is no `call` grant, and a token needs none. Which methods are reachable is settled entirely by `ALLOW_CALL_METHOD` + `METHOD_WHITELIST` (see [Exposing 4D Methods](#exposing-4d-methods)), and that answer is the same for every valid token. A refusal reads `CAP_DENIED: Method calls are disabled in server config` or `CAP_DENIED: Action not enabled in server config`. Both mean the config, never the caller.
 
 ### Where tokens live
 
