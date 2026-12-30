@@ -352,6 +352,10 @@ No codes outside this set. `message` is human-readable and safe to surface to th
 ## 6. Open items (deferred past v1)
 
 - Cursor pagination (v1 is offset-only).
-- Field-level projection *capability* limits (v1 gates at dataclass level; `attributes` is a client convenience, not a security boundary — do not rely on it to hide fields).
+- Per-token field limits. A token covers whole dataclasses, so it cannot hide a
+  field. The deployment config can: with `RESPECT_4D_SCHEMA` on, a field hidden
+  from REST cannot be read, written, filtered or sorted on (§2). With it off,
+  every scalar field of an exposed dataclass is readable, and leaving a field out
+  of `attributes` does not protect it.
 - Batch/transaction envelope (multiple mutations atomically).
 - Relation traversal in `query_entities` (v1 returns scalar attributes only).
