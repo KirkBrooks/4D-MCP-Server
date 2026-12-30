@@ -24,7 +24,7 @@ End if
 var logFile : 4D.File
 var fileHandle : 4D.FileHandle
 
-If (logFile=Null) || (logFile.size>1024*1024*30)
+If (logFile=Null) || (logFile.size>(1024*1024*30))
 	var $fileName:="4d_mcp_server_log_"+String(Year of(Current date))+String(Month of(Current date); "00")+String(Day of(Current date); "00")
 	logFile:=Folder(fk logs folder; *).file($fileName)
 	fileHandle:=logFile.open("append")
