@@ -88,6 +88,9 @@ find Project/Sources -name '*.4dm' ! -name MCP_version.4dm \
   -exec shasum -a 256 {} + | sort | shasum -a 256
 ```
 
+Methods that git ignores are compiled in and counted too, so a build made with one
+on disk won't match any commit.
+
 The checksum doesn't cover the catalog, `Resources/` or the build settings. It
 also doesn't prove that nobody altered the component. The value is text inside
 the component, and anyone can change a component and sign it ad hoc again.
