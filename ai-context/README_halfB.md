@@ -1,7 +1,7 @@
 # 4D Data MCP — Half B (in-4D component)
 
 The 4D-side half of the Data MCP. A single `POST /mcp` HTTP request handler
-authenticates a Bearer token, gates on capabilities, routes to an ORDA
+authenticates a Bearer token, applies the deployment config, routes to an ORDA
 operation, and returns the wire-contract envelope. Half A (the external MCP
 server) talks to this over HTTP. The wire contract is the source of truth:
 `ai-context/mcp_data_wire_contract.md`.
@@ -15,13 +15,15 @@ Requires **4D 20 R8+** (HTTP request handlers). Ordered-source project.
 | `Project/Sources/HTTPHandlers.json` | Registers `POST /mcp` → `MCP_Handler.dispatch` — **standalone only**: 4D loads this file only for the main web server, never for a component's own. Embedded, the same handler is registered programmatically by `MCP_Initialize_Host` |
 | `Project/Sources/Classes/MCP_Handler.4dm` | Dispatcher: gate order, envelopes, HTTP adapter |
 | `Project/Sources/Classes/MCP_Auth.4dm` | Token → capability object (tokens are literals in this file) |
-| `Project/Sources/Classes/MCP_Schema.4dm` | `get_schema_digest` from ORDA introspection |
+| `Project/Sources/Classes/MCP_Schema.4dm` | `get_schema_digest` from ORDA introspection, plus the host's structure and data file names; table and field exposure |
 | `Project/Sources/Classes/MCP_DataAccess.4dm` | ORDA CRUD + query + `call_method` registry |
 | `Project/Sources/Classes/MCP_Test.4dm` | In-4D self-test of the full gate chain |
 | `Project/Sources/Methods/MCP_RunHeadlessTests.4dm` | Headless test entry point |
 | `Project/Sources/Methods/MCP_Initialize_Host.4dm` | Host startup entry: ensures config, starts the component's own web server on `HTTP_PORT` |
-| `Project/Sources/Methods/MCP_StartServer.4dm` | Test entry: seeds fixtures, then runs `MCP_Initialize_Host` (curl) |
+| `Project/Sources/Methods/MCP_StartServer.4dm` | Runs `MCP_Initialize_Host`. Standalone it seeds the fixtures first; inside a host it never does |
 | `Project/Sources/Methods/MCP_Build.4dm` | Headless compile entry point for tool4d (`Compile project` from disk; see "Building the component") |
+| `Project/Sources/Methods/log_worker.4dm` | Worker that appends startup messages to `Logs/4d_mcp_server_log_YYYYMMDD` |
+| `Project/Sources/Methods/I_am_a_component.4dm` | True when running inside a host |
 | `Project/Sources/catalog.4DCatalog` | Fixture schema: `Customer`, `Order` (+ relation) |
 | `Resources/4D-mcp-config.pref` | Component's default deployment config; copied to the host's `Project/Sources/` on first read (edit it there) |
 | `test/run_curl_tests.sh` | Exercises every action over real HTTP |
@@ -43,6 +45,10 @@ packaging must be done outside 4D — swap the fresh `CompiledCode/` into the
 `.4DZ`, copy `Libraries/lib4d-arm64.dylib` into the `.4dbase`, re-sign with
 `codesign --force --deep -s -`).
 
+To replace the component in a host, quit 4D first and keep a copy of the old
+`.4dbase`. Check that the host is running the new one by reading `host` in
+`get_schema_digest` or the last line of the startup log.
+
 ## Installing the component
 
 Compile this project and drop the component into the host's `Components/`
@@ -56,15 +62,22 @@ folder, then call `MCP_Initialize_Host` from the host's startup
    the host's web server instead), registering the `/mcp` handler
    **programmatically** in the `start()` settings — required because 4D only
    loads `HTTPHandlers.json` for the main web server, never for a component's
-   (design_notes quirk 8). Returns `{success; port; message}`.
+   (design_notes quirk 8). Returns `{success; port; message}`. If the start
+   fails or throws, `message` names the port, the config file to edit and the
+   4D errors.
+
+**Set `REQUIRE_HTTPS` to `false` for local use.** It ships as `true`, and the
+component then answers every plain HTTP request with 403
+`CAP_DENIED: HTTPS is required`.
 
 Known wrinkle: after closing/reopening the host project within one 4D
 instance, the start can report success without the port actually being bound;
 re-run `MCP_Initialize_Host` if `/mcp` refuses connections (quirk 10,
 TODO.md).
 
-The component's classes stay internal — no exposure to the host is needed;
-`MCP_Initialize_Host` (shared) is the only entry point. The host's dataclasses
+The component's classes stay internal — no exposure to the host is needed.
+`MCP_Initialize_Host` (shared) is the entry point; `MCP_StartServer` is also
+shared and calls it. The host's dataclasses
 are reached via `ds`; the bundled `catalog.4DCatalog` (Customer/Order) is only
 a fixture for the tests.
 
@@ -96,7 +109,7 @@ Case of
 		// Component not installed — nothing to do
 	: (Not(Bool($mcp.success)))
 		// Config unreadable/malformed, or the web server refused to start
-		// (port in use, ...). Already logged to stdout by the component;
+		// (port in use, ...). Already in the component's startup log;
 		// decide here whether that's fatal for your app.
 		ALERT("MCP server failed to start: "+String($mcp.message))
 
@@ -117,12 +130,37 @@ is also appended (JSONL, via the `log_worker` worker) to
 are easy to find without digging through system logs.
 
 Alternatively, lift the pieces into your app directly: copy the five `MCP_*`
-classes, merge `HTTPHandlers.json` (a JSON array — add the `/mcp` entry), and
-start a web server.
+classes and the `log_worker` and `I_am_a_component` methods, merge
+`HTTPHandlers.json` (a JSON array — add the `/mcp` entry), and start a web server.
 
-## Configuring a token
+## Who can do what
 
-A Bearer token resolves to a **capability object** covering data access only:
+`4D-mcp-config.pref` in the host's `Project/Sources/` decides access. The
+component reads it on every request, so edits take effect at once. `HTTP_PORT`
+is the exception: it needs a restart.
+
+| Setting | Ships as | Decides |
+|---------|----------|---------|
+| `ENABLED` | `true` | Whether the component answers at all |
+| `ALLOW_READ` | `true` | Digest, query and get |
+| `ALLOW_WRITE`, `ALLOW_DELETE` | `false` | Create and update, delete |
+| `ALLOW_CALL_METHOD`, `METHOD_WHITELIST` | `false`, empty | Which host methods can run |
+| `RESPECT_4D_SCHEMA`, `WHITELIST_TABLES`, `BLACKLIST_TABLES` | `true`, empty, empty | Which tables and fields are visible |
+| `REQUIRE_HTTPS` | `true` | Whether plain HTTP is refused |
+
+### The port is open to the network
+
+The component's web server listens on every interface, and 4D cannot limit it to
+`127.0.0.1` (design_notes quirk 6). The shipped tokens are published in this
+repo, so treat them as no protection. Any machine that can reach the port gets
+whatever the config allows. Block the port in a firewall, and turn on
+`ALLOW_WRITE`, `ALLOW_DELETE` and `ALLOW_CALL_METHOD` only while you need them.
+
+### What a token adds
+
+Half A sends `SECRET_STAR` unless told otherwise. That is the wildcard, which
+adds no limit of its own. A token can only narrow what the config allows, never
+widen it. Each one resolves to a **capability object** covering data access only:
 
 ```
 { token_id: Text; read: []Text | "*"; write: []Text | "*" }
@@ -131,8 +169,9 @@ A Bearer token resolves to a **capability object** covering data access only:
 - `read`/`write` are the wildcard `"*"` (every dataclass the config exposes) or
   an explicit collection of dataclass names. Absent, or any other string,
   normalizes to no access.
-- `attributes` projection is a **client convenience, not a security boundary** —
-  gating is at the dataclass level only (contract §6).
+- Tokens work on whole dataclasses, not fields. Field hiding comes from the
+  config: with `RESPECT_4D_SCHEMA` on, a hidden field can't be read, filtered or
+  sorted on, whatever `attributes` asks for.
 - **A capability says nothing about `call_method`.** There is no `call` grant.
   `ALLOW_CALL_METHOD` + `METHOD_WHITELIST` decide what the *deployment* will
   run, and that decision binds every token identically — a token that
@@ -164,9 +203,10 @@ Two consequences of tokens living in shared component source:
 - **Every host that installs the component gets the same bearers.** Never add a
   host-specific token here — that is how `SECRET_HPC_RO`, a token for one
   deployment's tables, ended up shipping to all of them.
-- **The bearers below are demo fixtures published in this repo.** `SECRET_STAR`
-  is a read/write wildcard bounded only by the exposure gate. A deployment
-  replaces them rather than adding to them.
+- **The shipped bearers are published in this repo.** `SECRET_FULL` and
+  `SECRET_RO` are test fixtures for `Customer` and `Order`. `SECRET_STAR` is
+  Half A's default. To use your own, replace them here, rebuild, and set
+  `FOURD_MCP_TOKEN` in every client registration.
 
 ## Registering a callable action (`call_method`)
 
@@ -182,6 +222,7 @@ Exposing a HOST method to `call_method` needs **all** of:
    component's own config.
 2. `ALLOW_CALL_METHOD: true` in `4D-mcp-config.pref`.
 3. An entry in `METHOD_WHITELIST` (below).
+
 That is the whole list — **no token configuration is involved**. Once 1–3 hold,
 the action is reachable by every valid token; there is nothing per-token left to
 grant, and nothing per-token that can take it away.
@@ -235,7 +276,7 @@ tool4d --project Project/4d-mcp-server.4DProject --opening-mode interpreted \
 cat test_report.json     # { total, passed, failed, cases:[...] }
 ```
 
-83 assertions cover all 8 action invocations, the full error taxonomy, capability
+84 assertions cover all 8 action invocations, the full error taxonomy, capability
 gating, the deployment-config verb gates (ENABLED, ALLOW_READ/WRITE/DELETE,
 ALLOW_CALL_METHOD + METHOD_WHITELIST), the transport gates (REQUIRE_HTTPS,
 MAX_BODY_SIZE, per-token rate limit), placeholder binding, pagination clamp,
@@ -247,13 +288,17 @@ the pure `MCP_Handler.handle($token; $body)` seam, so no HTTP is needed.
 ### HTTP tests (real wire path) — needs full 4D (not tool4d)
 
 `tool4d` does **not** implement the web server, so the curl tests must run against
-a real 4D (4D Server or 4D desktop). Start the server, then curl:
+a real 4D (4D Server or 4D desktop). `start_server.sh` looks for `tool4d` by
+default, so point `TOOL4D` at a full 4D. Start the server, then curl:
 
 ```bash
-./test/start_server.sh          # full 4D with web server on :8044 (seeds fixtures)
+TOOL4D="/Applications/4D 21 R4/4D.app/Contents/MacOS/4D" ./test/start_server.sh
 # in another shell:
-./test/run_curl_tests.sh        # 17 checks: 8 happy paths + error taxonomy
+./test/run_curl_tests.sh        # 8 happy paths + error taxonomy
 ```
+
+The port comes from the project's own `4D-mcp-config.pref` (8044). If a host is
+already using it, change it there and pass the URL to `run_curl_tests.sh`.
 
 `run_curl_tests.sh` exercises every action with a Bearer token and JSON body and
 asserts the HTTP status + response envelope for each.
