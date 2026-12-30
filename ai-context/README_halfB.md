@@ -22,7 +22,7 @@ Requires **4D 20 R8+** (HTTP request handlers). Ordered-source project.
 | `Project/Sources/Methods/MCP_Initialize_Host.4dm` | Host startup entry: ensures config, starts the component's own web server on `HTTP_PORT` |
 | `Project/Sources/Methods/MCP_StartServer.4dm` | Runs `MCP_Initialize_Host`. Standalone it seeds the fixtures first; inside a host it never does |
 | `Project/Sources/Methods/build_component.4dm` | Compiles and packages the component, in the IDE or under tool4d (see "Building the component") |
-| `Project/Sources/Methods/MCP_version.4dm` | Returns the build number and build time. Shared, so a host can call it. `build_component` rewrites it, so don't edit it by hand |
+| `Project/Sources/Methods/MCP_version.4dm` | Returns the build number, build time and source checksum. Shared, so a host can call it. `build_component` rewrites it, so don't edit it by hand |
 | `Project/Sources/Methods/log_worker.4dm` | Worker that appends startup messages to `Logs/4d_mcp_server_log_YYYYMMDD` |
 | `Project/Sources/Methods/I_am_a_component.4dm` | True when running inside a host |
 | `Project/Sources/catalog.4DCatalog` | Fixture schema: `Customer`, `Order` (+ relation) |
@@ -46,9 +46,12 @@ tool4d --project Project/4d-mcp-server.4DProject --opening-mode interpreted \
 
 It does the following:
 
-1. Adds one to the build number and writes it to `MCP_version`, with the time.
-2. Compiles the project. If that fails it logs the errors and stops.
-3. Packages the component with `Settings/buildApp.4DSettings`. The ad hoc
+1. Takes a SHA-256 checksum of the source, meaning every `.4dm` file under
+   `Project/Sources/` except `MCP_version.4dm`.
+2. Adds one to the build number and writes it to `MCP_version`, with the time
+   and the checksum.
+3. Compiles the project. If that fails it logs the errors and stops.
+4. Packages the component with `Settings/buildApp.4DSettings`. The ad hoc
    signed `.4dbase` goes to `4d-mcp-server_Build/Components/` and replaces the
    one there. If that fails it logs the errors.
 
@@ -72,8 +75,22 @@ var $version : Text
 EXECUTE METHOD("MCP_version"; $version)  // "00015|2026-12-30T21:48:42.984Z"
 ```
 
-Pass `"build"` or `"time"` as a parameter to get one part. A component built
-before `MCP_version` was added doesn't have the method.
+Pass `"build"`, `"time"` or `"checksum"` as a parameter to get one value. The
+checksum is only returned that way. A component built before `MCP_version` was
+added doesn't have the method. Build 00015 has no checksum and returns the build
+number and time instead.
+
+To check whether a component was built from the source you have, run this in
+`4d-mcp-server/` and compare the result with `MCP_version("checksum")`:
+
+```bash
+find Project/Sources -name '*.4dm' ! -name MCP_version.4dm \
+  -exec shasum -a 256 {} + | sort | shasum -a 256
+```
+
+The checksum doesn't cover the catalog, `Resources/` or the build settings. It
+also doesn't prove that nobody altered the component. The value is text inside
+the component, and anyone can change a component and sign it ad hoc again.
 
 ## Installing the component
 
