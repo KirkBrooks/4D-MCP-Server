@@ -11,6 +11,12 @@ mcp-server/dist/
 
 4d-mcp-server_Build/
 
+# build_component log
+4d-mcp-server/build/
+
+# macOS
+.DS_Store
+
 # obsidian
 .obsidian/
 mcp-server.zip
