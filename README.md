@@ -66,7 +66,7 @@ Requires **4D 20 R8+** (HTTP request handlers).
    - Table exposure and verb gates (`ENABLED`, `ALLOW_READ/WRITE/DELETE`, `ALLOW_CALL_METHOD`).
    - `METHOD_WHITELIST` — maps client-facing action names to host project methods for `4d_call_method`.
 
-5. **Set a token.** Tokens are literals in `MCP_Auth._loadTokens()` inside the component. Replace the demo bearers with your own before the endpoint is reachable by anything you care about — see [Tokens & capabilities](#tokens--capabilities).
+5. **Know who can reach the port.** The config file decides what a client may do; the token does not. Half A sends the wildcard `SECRET_STAR` by default, and that token is published in this repo. The component's web server listens on every network interface and 4D cannot restrict it to `127.0.0.1`, so any machine that can reach the port gets everything the config allows. Block the port in a firewall, and leave `ALLOW_WRITE`, `ALLOW_DELETE` and `ALLOW_CALL_METHOD` off when you don't need them. For anything beyond local development, also replace the tokens in `MCP_Auth._loadTokens()` and set `FOURD_MCP_TOKEN` to match. See [Tokens & capabilities](#tokens--capabilities).
 
 ### Half A — the Node MCP server
 
@@ -83,7 +83,7 @@ Configuration is via environment variables:
 | Env var | Default | Meaning |
 |---------|---------|---------|
 | `FOURD_MCP_URL` | `http://localhost:8044/mcp` | Half B endpoint |
-| `FOURD_MCP_TOKEN` | — (required) | Bearer token |
+| `FOURD_MCP_TOKEN` | `SECRET_STAR` | Bearer token. Only needed for a component built with different tokens |
 | `FOURD_MCP_TIMEOUT_MS` | `30000` | Per-request timeout |
 
 Register with Claude Code:
@@ -91,7 +91,6 @@ Register with Claude Code:
 ```bash
 claude mcp add 4d-data \
   --env FOURD_MCP_URL=http://localhost:8044/mcp \
-  --env FOURD_MCP_TOKEN=YOUR_TOKEN \
   -- node /path/to/mcp-server/dist/index.js
 ```
 
@@ -104,8 +103,7 @@ Or in an `mcpServers` JSON block (Claude Desktop and similar):
       "command": "node",
       "args": ["/path/to/mcp-server/dist/index.js"],
       "env": {
-        "FOURD_MCP_URL": "http://localhost:8044/mcp",
-        "FOURD_MCP_TOKEN": "YOUR_TOKEN"
+        "FOURD_MCP_URL": "http://localhost:8044/mcp"
       }
     }
   }

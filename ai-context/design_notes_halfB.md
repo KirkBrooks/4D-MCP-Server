@@ -65,6 +65,15 @@ against `tool4d` (4D 20 R10 engine). All were validated by the headless suite
    DOES work inside handlers (basis of `REQUIRE_HTTPS`), and `Session` +
    `Session.storage` are available (scalable sessions).
 
+   Update, 4D 21 R4: `Session.info.IPAddress` is now populated in handlers. A
+   request from the same machine reads `"localhost"`, even when sent to the LAN
+   address. What a remote caller reads is untested, so nothing relies on it.
+
+   The web server cannot be limited to loopback either. `start()` with
+   `IPAddressToListen` set to `127.0.0.1`, `localhost`, `::1` or `127.0.0.2`
+   fails with error 1029 (21 R4). Only a real interface address, `0.0.0.0`,
+   `::` or empty is accepted. Local-only access needs a firewall.
+
 7. **Per-token rate limiting lives in the component's `Storage`** (fixed
    one-minute window). Singletons are stateless (quirk 1), and each component
    gets its own `Storage`, so `Storage.mcpRate` is invisible to the host.

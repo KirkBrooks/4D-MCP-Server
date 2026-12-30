@@ -52,7 +52,7 @@ server holds one token and surfaces whatever Half B allows it.
 | Env var | Default | Meaning |
 |---------|---------|---------|
 | `FOURD_MCP_URL` | `http://localhost:8044/mcp` | Half B endpoint |
-| `FOURD_MCP_TOKEN` | — (required) | Bearer token |
+| `FOURD_MCP_TOKEN` | `SECRET_STAR` | Bearer token. Only needed for a component built with different tokens |
 | `FOURD_MCP_TIMEOUT_MS` | `30000` | Per-request timeout |
 
 Claude Code registration:
@@ -61,7 +61,6 @@ Claude Code registration:
 npm run build
 claude mcp add 4d-data \
   --env FOURD_MCP_URL=http://localhost:8044/mcp \
-  --env FOURD_MCP_TOKEN=SECRET_FULL \
   -- node /path/to/mcp-server/dist/index.js
 ```
 
@@ -74,8 +73,7 @@ Or in a `mcpServers` JSON block (Claude Desktop etc.):
       "command": "node",
       "args": ["/path/to/mcp-server/dist/index.js"],
       "env": {
-        "FOURD_MCP_URL": "http://localhost:8044/mcp",
-        "FOURD_MCP_TOKEN": "SECRET_FULL"
+        "FOURD_MCP_URL": "http://localhost:8044/mcp"
       }
     }
   }

@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FourDClient } from "../src/client.js";
 import { buildServer } from "../src/server.js";
@@ -209,5 +210,33 @@ describe("MCP tool layer", () => {
     assert.match(resultText(result), /^TRANSPORT: /);
     await client.close();
     await server.close();
+  });
+});
+
+describe("entry point token", () => {
+  // Spawns src/index.ts as an MCP client would and reports the bearer it sends.
+  async function bearerSent(env: Record<string, string>) {
+    const client = new Client({ name: "entry-test", version: "0.0.0" });
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: ["--import", "tsx", "src/index.ts"],
+        env: { PATH: process.env.PATH ?? "", FOURD_MCP_URL: fixture.url, ...env },
+        stderr: "ignore",
+      }),
+    );
+    await client.callTool({ name: "4d_get_schema_digest", arguments: {} });
+    await client.close();
+    return fixture.requests[0].authorization;
+  }
+
+  it("defaults to the wildcard when FOURD_MCP_TOKEN is unset or empty", async () => {
+    assert.equal(await bearerSent({}), "Bearer SECRET_STAR");
+    fixture.reset();
+    assert.equal(await bearerSent({ FOURD_MCP_TOKEN: "" }), "Bearer SECRET_STAR");
+  });
+
+  it("uses FOURD_MCP_TOKEN when set", async () => {
+    assert.equal(await bearerSent({ FOURD_MCP_TOKEN: FIXTURE_TOKEN }), `Bearer ${FIXTURE_TOKEN}`);
   });
 });
