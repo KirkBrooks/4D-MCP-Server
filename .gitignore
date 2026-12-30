@@ -13,3 +13,7 @@ mcp-server/dist/
 
 # obsidian
 .obsidian/
+mcp-server.zip
+
+# Machine-local agent config (absolute paths, bearer token)
+.codex/
