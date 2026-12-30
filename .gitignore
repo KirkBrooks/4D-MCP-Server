@@ -2,14 +2,17 @@
 4d-mcp-server/test/_serverdata/
 4d-mcp-server/test_report.json
 
-# Stray/empty dev stubs
-4d-mcp-server/Project/Sources/Methods/_kb.4dm
-
 # Half A (Node MCP server) build artifacts
 mcp-server/node_modules/
 mcp-server/dist/
 
 4d-mcp-server_Build/
+
+# build_component log
+4d-mcp-server/build/
+
+# macOS
+.DS_Store
 
 # obsidian
 .obsidian/

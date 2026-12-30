@@ -1,6 +1,6 @@
 # 4D Data MCP
 
-An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server for 4D databases. It lets an MCP client — Claude Code, Claude Desktop, or any other MCP-capable tool — discover a 4D application's schema, query and modify its data through ORDA, and call whitelisted project methods — data access gated by per-token capabilities, method access by the deployment config, both enforced inside 4D.
+An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server for 4D databases. It lets an MCP client — Claude Code, Claude Desktop, or any other MCP-capable tool — discover a 4D application's schema, query and modify its data through ORDA, and call whitelisted project methods — all within limits set by a config file in the 4D application and enforced inside 4D.
 
 The system is built as two cooperating halves joined by a versioned HTTP wire contract:
 
@@ -19,13 +19,13 @@ Half B — 4d-mcp-server/         4D component: HTTP handler + ORDA
 
 ## How the two halves work together
 
-**Half A** (`mcp-server/`) is a thin Node.js translator. It speaks MCP over stdio to the client and exposes one tool per wire action (`4d_get_schema_digest`, `4d_query_entities`, `4d_get_entity`, `4d_create_entity`, `4d_update_entity`, `4d_delete_entity`, `4d_call_method`). Every tool call is wrapped in a JSON envelope and forwarded as `POST /mcp` with a Bearer token. It holds no logic of its own beyond envelope construction, response validation, and error mapping — it surfaces exactly what Half B allows.
+**Half A** (`mcp-server/`) is a thin Node.js translator. It speaks MCP over stdio to the client and exposes one tool per wire action (`4d_get_schema_digest`, `4d_query_entities`, `4d_get_entity`, `4d_create_entity`, `4d_update_entity`, `4d_delete_entity`, `4d_call_method`). Every tool call is wrapped in a JSON envelope and forwarded as `POST /mcp` with a Bearer token, by default the wildcard that allows whatever the host's config allows. It holds no logic of its own beyond envelope construction, response validation, and error mapping — it surfaces exactly what Half B allows.
 
-**Half B** (`4d-mcp-server/`) is a 4D component installed in the host application. Its `POST /mcp` handler authenticates the Bearer token, resolves it to a capability object (which dataclasses it may read/write), applies the deployment-config gates (enable flags, HTTPS requirement, body-size limit, rate limiting, table exposure, callable methods), then routes to the matching ORDA operation against the host's `ds`. All security enforcement lives here, on the 4D side.
+**Half B** (`4d-mcp-server/`) is a 4D component installed in the host application. Its `POST /mcp` handler authenticates the Bearer token, then applies the deployment config: enable flags, HTTPS requirement, body-size limit, rate limiting, table exposure and callable methods. A token can narrow that access but never widen it. The handler then routes to the matching ORDA operation against the host's `ds`. All security enforcement lives here, on the 4D side.
 
 The contract between them — envelope shape, the eight actions, the error taxonomy, pagination rules — is specified in **`ai-context/mcp_data_wire_contract.md` (v1)**, which is the source of truth for both halves. Either half can be tested against it independently: Half A's unit tests run against a canned fixture standing in for 4D, and Half B's curl suite exercises the real HTTP path without any MCP client.
 
-A typical session: the client calls `4d_get_schema_digest` to learn which dataclasses its token can see and which actions the deployment exposes, then queries/creates/updates entities or invokes whitelisted methods. Contract errors come back as typed codes (`CAP_DENIED`, `BAD_PARAMS`, `NOT_FOUND`, ...) so the model can react sensibly.
+A typical session: the client calls `4d_get_schema_digest` to learn which 4D answered, which dataclasses it can see and which actions the deployment exposes, then queries/creates/updates entities or invokes whitelisted methods. Contract errors come back as typed codes (`CAP_DENIED`, `BAD_PARAMS`, `NOT_FOUND`, ...) so the model can react sensibly.
 
 ## Repository layout
 
@@ -42,11 +42,11 @@ A typical session: the client calls `4d_get_schema_digest` to learn which datacl
 
 Requires **4D 20 R8+** (HTTP request handlers).
 
-1. **Compile, then build.** In the 4D IDE: run Compile on `4d-mcp-server`, then Build Application. The build settings have `BuildCompiled=False`, so building without compiling first silently packages stale code. (Headless alternative: run `MCP_Build` under tool4d — see the [Half B README](ai-context/README_halfB.md#building-the-component) for the packaging steps tool4d can't do itself.)
+1. **Build the component.** Open `4d-mcp-server` in the 4D IDE and run the `build_component` method. It compiles the project, then writes the component to `4d-mcp-server_Build/Components/`. It also runs headless under tool4d. Check `4d-mcp-server/build/build_component.txt` for `compile success=True` and `package success=True`. If you use the IDE's Build Application instead, run Compile first, or you package stale code. See the [Half B README](ai-context/README_halfB.md#building-the-component).
 
 2. **Install into the host.** Drop the built component into the host application's `Components/` folder.
 
-3. **Start it.** Call `MCP_Initialize_Host` from the host's `On Startup` / `On Server Startup` database method or manuall:
+3. **Start it.** Call `MCP_Initialize_Host` from the host's `On Startup` / `On Server Startup` database method, or manually:
 
    ```4d
 		ARRAY TEXT($names; 0)
@@ -54,19 +54,19 @@ Requires **4D 20 R8+** (HTTP request handlers).
 		
 		If(Find in array($names; "4d-mcp-server")>0)
 		  EXECUTE METHOD("MCP_Initialize_Host")
-		  EXECUTE METHOD("MCP_StartServer")
 		End if
    ```
 
-   The `COMPONENT LIST` guard plus `Formula from string` indirection means the host compiles and runs cleanly even when the component is not installed (or later removed) — a direct call to `MCP_Initialize_Host` would fail to compile without it.
+   The `COMPONENT LIST` guard plus calling by name with `EXECUTE METHOD` means the host compiles and runs cleanly even when the component is not installed (or later removed) — a direct call to `MCP_Initialize_Host` would fail to compile without it.
 
    > On first run this copies the default deployment config `4D-mcp-config.pref` into the host's `Project/Sources/`, then starts the component's own web server on the config's `HTTP_PORT` (default **8044**; set `0` to serve `/mcp` from the host's main web server instead). The call is idempotent and safe to re-run.
 
 4. **Configure exposure and method access.** Edit `4D-mcp-config.pref` in the host's `Project/Sources/`:
    - Table exposure and verb gates (`ENABLED`, `ALLOW_READ/WRITE/DELETE`, `ALLOW_CALL_METHOD`).
    - `METHOD_WHITELIST` — maps client-facing action names to host project methods for `4d_call_method`.
+   - `REQUIRE_HTTPS` — ships as `true`, which refuses `http://localhost`. Set it to `false` for local use.
 
-5. **Set a token.** Tokens are literals in `MCP_Auth._loadTokens()` inside the component. Replace the demo bearers with your own before the endpoint is reachable by anything you care about — see [Tokens & capabilities](#tokens--capabilities).
+5. **Know who can reach the port.** The config file decides what a client may do; the token does not. Half A sends the wildcard `SECRET_STAR` by default, and that token is published in this repo. The component's web server listens on every network interface and 4D cannot restrict it to `127.0.0.1`, so any machine that can reach the port gets everything the config allows. Block the port in a firewall, and leave `ALLOW_WRITE`, `ALLOW_DELETE` and `ALLOW_CALL_METHOD` off when you don't need them. For anything beyond local development, also replace the tokens in `MCP_Auth._loadTokens()` and set `FOURD_MCP_TOKEN` to match. See [Tokens & capabilities](#tokens--capabilities).
 
 ### Half A — the Node MCP server
 
@@ -83,7 +83,7 @@ Configuration is via environment variables:
 | Env var | Default | Meaning |
 |---------|---------|---------|
 | `FOURD_MCP_URL` | `http://localhost:8044/mcp` | Half B endpoint |
-| `FOURD_MCP_TOKEN` | — (required) | Bearer token |
+| `FOURD_MCP_TOKEN` | `SECRET_STAR` | Bearer token. Only needed for a component built with different tokens |
 | `FOURD_MCP_TIMEOUT_MS` | `30000` | Per-request timeout |
 
 Register with Claude Code:
@@ -91,7 +91,6 @@ Register with Claude Code:
 ```bash
 claude mcp add 4d-data \
   --env FOURD_MCP_URL=http://localhost:8044/mcp \
-  --env FOURD_MCP_TOKEN=YOUR_TOKEN \
   -- node /path/to/mcp-server/dist/index.js
 ```
 
@@ -104,8 +103,7 @@ Or in an `mcpServers` JSON block (Claude Desktop and similar):
       "command": "node",
       "args": ["/path/to/mcp-server/dist/index.js"],
       "env": {
-        "FOURD_MCP_URL": "http://localhost:8044/mcp",
-        "FOURD_MCP_TOKEN": "YOUR_TOKEN"
+        "FOURD_MCP_URL": "http://localhost:8044/mcp"
       }
     }
   }
@@ -346,7 +344,7 @@ Every request carries a Bearer token, which `MCP_Auth` resolves to a capability 
 
 - **`read`/`write`** are either the wildcard `"*"` (every dataclass the deployment config exposes) or an explicit list of dataclass names. An absent verb normalizes to no access.
 
-**A capability covers data access only.** It says nothing about `call_method`: there is no `call` grant, and a token needs none. Which methods are reachable is settled entirely by `ALLOW_CALL_METHOD` + `METHOD_WHITELIST` (see [Exposing 4D Methods](#exposing-4d-methods)), and that answer is the same for every valid token. The one failure you can get is `CAP_DENIED: Action not enabled in server config`, which always means the deployment gate, never the caller.
+**A capability covers data access only.** It says nothing about `call_method`: there is no `call` grant, and a token needs none. Which methods are reachable is settled entirely by `ALLOW_CALL_METHOD` + `METHOD_WHITELIST` (see [Exposing 4D Methods](#exposing-4d-methods)), and that answer is the same for every valid token. A refusal reads `CAP_DENIED: Method calls are disabled in server config` or `CAP_DENIED: Action not enabled in server config`. Both mean the config, never the caller.
 
 ### Where tokens live
 
@@ -383,9 +381,9 @@ matter more than the store's shape:
 - **Every host that installs this component gets the same bearer strings.**
   Never add a host-specific token to `_loadTokens()`.
 - **The bearers that ship are demo fixtures, published in this repository.**
-  `SECRET_STAR` in particular is a read/write wildcard over every exposed
-  dataclass, and `ALLOW_READ` defaults to `true`. A deployment *replaces* them;
-  it does not add to them.
+  `SECRET_STAR`, the one Half A sends by default, is a read/write wildcard over
+  every exposed dataclass, and `ALLOW_READ` defaults to `true`. If you need the
+  token to keep anyone out, replace these and set `FOURD_MCP_TOKEN` to match.
 
 ## Documentation
 
