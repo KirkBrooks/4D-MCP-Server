@@ -47,7 +47,11 @@ var $handlers : Collection
 $handlers:=New collection(New object("class"; "MCP_Handler"; "method"; "dispatch"; "verbs"; "post"; "regexPattern"; "/mcp"))
 
 var $status : Object
-$status:=$webServer.start(New object("HTTPPort"; $port; "handlers"; $handlers))
+Try
+	$status:=$webServer.start(New object("HTTPPort"; $port; "handlers"; $handlers))
+Catch
+	$status:=New object("success"; False; "errors"; Last errors)
+End try
 
 If (Bool($status.success))
 	log_worker("MCP server listening on http://localhost:"+String($port)+"/mcp"+Char(Line feed))
