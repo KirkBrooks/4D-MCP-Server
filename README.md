@@ -42,7 +42,7 @@ A typical session: the client calls `4d_get_schema_digest` to learn which 4D ans
 
 Requires **4D 20 R8+** (HTTP request handlers).
 
-1. **Compile, then build.** In the 4D IDE: run Compile on `4d-mcp-server`, then Build Application. The build settings have `BuildCompiled=False`, so building without compiling first silently packages stale code. (Headless alternative: run `MCP_Build` under tool4d — see the [Half B README](ai-context/README_halfB.md#building-the-component) for the packaging steps tool4d can't do itself.)
+1. **Build the component.** Open `4d-mcp-server` in the 4D IDE and run the `build_component` method. It compiles the project, then writes the component to `4d-mcp-server_Build/Components/`. It also runs headless under tool4d. Check `4d-mcp-server/build/build_component.txt` for `compile success=True` and `package success=True`. If you use the IDE's Build Application instead, run Compile first, or you package stale code. See the [Half B README](ai-context/README_halfB.md#building-the-component).
 
 2. **Install into the host.** Drop the built component into the host application's `Components/` folder.
 

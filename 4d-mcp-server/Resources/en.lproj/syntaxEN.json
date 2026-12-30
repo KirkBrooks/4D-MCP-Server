@@ -69,6 +69,22 @@
 				]
 			],
 			"Summary": ""
+		},
+		"MCP_version": {
+			"Syntax": "**MCP_version**( *part* : Text ) : Text",
+			"Params": [
+				[
+					"part",
+					"Text",
+					"->"
+				],
+				[
+					"",
+					"Text",
+					"<-"
+				]
+			],
+			"Summary": ""
 		}
 	},
 	"cs.mcp4d": {
@@ -314,43 +330,6 @@
 		}
 	},
 	"MCP_Schema": {
-		"digest()": {
-			"Syntax": "**.digest**( *cap* : Object ) : Object",
-			"Params": [
-				[
-					"cap",
-					"Object",
-					"->"
-				],
-				[
-					"",
-					"Object",
-					"<-"
-				]
-			],
-			"Summary": ""
-		},
-		"isExposed()": {
-			"Syntax": "**.isExposed**( *config* : Object; *name* : Text ) : Boolean",
-			"Params": [
-				[
-					"config",
-					"Object",
-					"->"
-				],
-				[
-					"name",
-					"Text",
-					"->"
-				],
-				[
-					"",
-					"Boolean",
-					"<-"
-				]
-			],
-			"Summary": ""
-		},
 		"exposedDataclasses()": {
 			"Syntax": "**.exposedDataclasses**( *config* : Object ) : Collection",
 			"Params": [
@@ -393,6 +372,43 @@
 				[
 					"",
 					"Text",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"digest()": {
+			"Syntax": "**.digest**( *cap* : Object ) : Object",
+			"Params": [
+				[
+					"cap",
+					"Object",
+					"->"
+				],
+				[
+					"",
+					"Object",
+					"<-"
+				]
+			],
+			"Summary": ""
+		},
+		"isExposed()": {
+			"Syntax": "**.isExposed**( *config* : Object; *name* : Text ) : Boolean",
+			"Params": [
+				[
+					"config",
+					"Object",
+					"->"
+				],
+				[
+					"name",
+					"Text",
+					"->"
+				],
+				[
+					"",
+					"Boolean",
 					"<-"
 				]
 			],

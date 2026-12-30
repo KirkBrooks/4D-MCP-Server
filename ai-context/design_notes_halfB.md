@@ -106,12 +106,17 @@ web server were checked on full 4D, and say so.
    (`Settings/buildApp.4DSettings`). It packages whatever compiled code
    already sits in `Project/DerivedData/CompiledCode/` — edit source, forget
    to Compile, and the build silently ships stale code (bit us twice on
-   2026-07-17). Always Compile before Build, or enable "Build compiled
-   structure". Headless alternative: `MCP_Build` (startup method for tool4d)
-   runs `Compile project` from disk; `BUILD APPLICATION` is a silent no-op
-   under tool4d, so packaging is done outside 4D — swap the fresh
-   `CompiledCode/` into the `.4DZ`, copy `Libraries/lib4d-arm64.dylib` into
-   the `.4dbase`, then `codesign --force --deep -s -`.
+   2026-07-17). `build_component` avoids this by running `Compile project`
+   first and stopping if it fails.
+
+   `BUILD APPLICATION` does work under tool4d if you pass it the path of the
+   settings file. These notes used to call it a silent no-op. Without a path it
+   opens a file chooser, which tool4d cannot show, so nothing is built and `OK`
+   is 0. With the path, tool4d 21 R2, 21 R3 beta and 21 R4 beta each wrote a
+   complete component with a valid ad hoc signature. If packaging fails, for
+   example because the destination is not writable, the command throws. Under
+   tool4d an uncaught error ends the method, so `build_component` wraps the call
+   in `Try`/`Catch` and logs the result.
 
 10. **The component web server can log "listening" without actually being
     bound.** After closing/reopening the host project within the same 4D
