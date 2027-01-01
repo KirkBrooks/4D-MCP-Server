@@ -7,10 +7,14 @@ import {
   WireSuccess,
   isErrorCode,
 } from "./wire.js";
+import type { EndpointResolver } from "./endpoint.js";
 
 export interface FourDClientOptions {
-  /** Full URL of the 4D-side endpoint, e.g. http://localhost:8044/mcp */
-  url: string;
+  /**
+   * Full URL of the 4D-side endpoint, e.g. http://localhost:8044/mcp, or a
+   * resolver that is asked for it on every request.
+   */
+  url: string | EndpointResolver;
   /** Bearer token sent on every request. */
   token: string;
   /** Per-request timeout in milliseconds. Default 30000. */
@@ -28,7 +32,7 @@ export interface FourDClientOptions {
  * TransportError for everything that never produced a valid envelope.
  */
 export class FourDClient {
-  private readonly url: string;
+  private readonly url: string | EndpointResolver;
   private readonly token: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
@@ -44,9 +48,19 @@ export class FourDClient {
     action: WireAction,
     params: Record<string, unknown> = {},
   ): Promise<WireSuccess<T>> {
+    let url: string;
+    let origin = "";
+    if (typeof this.url === "string") {
+      url = this.url;
+    } else {
+      const endpoint = await this.url();
+      url = endpoint.url;
+      origin = `. URL from ${endpoint.source}. ${endpoint.hint}`;
+    }
+
     let response: Response;
     try {
-      response = await this.fetchImpl(this.url, {
+      response = await this.fetchImpl(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -56,8 +70,12 @@ export class FourDClient {
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      throw new TransportError(`POST ${this.url} failed: ${detail}`);
+      let detail = err instanceof Error ? err.message : String(err);
+      const cause = err instanceof Error ? (err.cause as { code?: unknown } | undefined) : undefined;
+      if (typeof cause?.code === "string") {
+        detail += ` (${cause.code})`;
+      }
+      throw new TransportError(`POST ${url} failed: ${detail}${origin}`);
     }
 
     let body: unknown;
@@ -65,7 +83,7 @@ export class FourDClient {
       body = await response.json();
     } catch {
       throw new TransportError(
-        `POST ${this.url} returned HTTP ${response.status} with a non-JSON body`,
+        `POST ${url} returned HTTP ${response.status} with a non-JSON body${origin}`,
       );
     }
 

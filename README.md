@@ -82,7 +82,8 @@ Configuration is via environment variables:
 
 | Env var | Default | Meaning |
 |---------|---------|---------|
-| `FOURD_MCP_URL` | `http://localhost:8044/mcp` | Half B endpoint |
+| `FOURD_MCP_CONFIG` | — | Path to the host's `4D-mcp-config.pref`. Use this when 4D runs on the same machine: the endpoint becomes `http://localhost:<HTTP_PORT>/mcp`, so the port is set in one place |
+| `FOURD_MCP_URL` | `http://localhost:8044/mcp` if neither variable is set | Full endpoint URL. Needed when 4D is on another machine, is reached over HTTPS, or serves `/mcp` from the host's own web server (`HTTP_PORT` 0). Overrides `FOURD_MCP_CONFIG` |
 | `FOURD_MCP_TOKEN` | `SECRET_STAR` | Bearer token. Only needed for a component built with different tokens |
 | `FOURD_MCP_TIMEOUT_MS` | `30000` | Per-request timeout |
 
@@ -90,7 +91,7 @@ Register with Claude Code:
 
 ```bash
 claude mcp add 4d-data \
-  --env FOURD_MCP_URL=http://localhost:8044/mcp \
+  --env FOURD_MCP_CONFIG="/path/to/host/Project/Sources/4D-mcp-config.pref" \
   -- node /path/to/mcp-server/dist/index.js
 ```
 
@@ -103,12 +104,24 @@ Or in an `mcpServers` JSON block (Claude Desktop and similar):
       "command": "node",
       "args": ["/path/to/mcp-server/dist/index.js"],
       "env": {
-        "FOURD_MCP_URL": "http://localhost:8044/mcp"
+        "FOURD_MCP_CONFIG": "/path/to/host/Project/Sources/4D-mcp-config.pref"
       }
     }
   }
 }
 ```
+
+### Changing the port, and running several servers
+
+With `FOURD_MCP_CONFIG`, change `HTTP_PORT` in `4D-mcp-config.pref` and restart 4D. The bridge reads the file on every request, so the MCP client needs no change and no reconnect. If the file is missing, malformed or has no usable port, each tool call returns an error naming the file and the reason; the bridge never falls back to 8044, which could belong to a different database.
+
+With `FOURD_MCP_URL`, the port is fixed in the client's configuration and has to be changed there as well.
+
+To run several 4D MCP servers on one machine:
+
+- Give each host database its own `HTTP_PORT`.
+- In each project's `.mcp.json`, point `FOURD_MCP_CONFIG` at that host's own `4D-mcp-config.pref`.
+- Never set `FOURD_MCP_URL` globally (in a shell profile, for example). It overrides `FOURD_MCP_CONFIG`, and every project whose `.mcp.json` uses `${FOURD_MCP_URL:-...}` would be sent to the same database.
 
 ### Verifying the setup
 

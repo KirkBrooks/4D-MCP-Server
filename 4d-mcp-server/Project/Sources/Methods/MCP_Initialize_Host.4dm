@@ -37,7 +37,16 @@ var $webServer : 4D.WebServer
 $webServer:=WEB Server  // this project's server: the component's own when embedded
 
 If ($webServer.isRunning)
-	return New object("success"; True; "port"; $port; "message"; "MCP web server already running")
+	// report the port in use, which lags HTTP_PORT until 4D is restarted
+	var $portInUse : Integer
+	$portInUse:=$webServer.HTTPPort
+	var $message : Text
+	$message:="MCP web server already running"
+	If ($portInUse#$port)
+		$message:=$message+" on port "+String($portInUse)+"; HTTP_PORT is now "+String($port)+" — restart 4D to use it"
+		log_worker($message+Char(Line feed))
+	End if 
+	return New object("success"; True; "port"; $portInUse; "message"; $message)
 End if 
 
 // HTTPHandlers.json is only loaded by the MAIN web server of the project that

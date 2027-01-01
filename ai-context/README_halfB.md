@@ -116,6 +116,17 @@ folder, then call `MCP_Initialize_Host` from the host's startup
 component then answers every plain HTTP request with 403
 `CAP_DENIED: HTTPS is required`.
 
+`HTTP_PORT` is read once at startup, so changing it needs a 4D restart. A client
+on the same machine should set `FOURD_MCP_CONFIG` to the path of the host's
+`4D-mcp-config.pref`; the Node bridge then takes the port from it and needs no
+change of its own. A client with a fixed `FOURD_MCP_URL` must be updated to
+match. That includes any client on another machine, using HTTPS, or using a host
+that serves `/mcp` itself (`HTTP_PORT` 0).
+
+When several hosts run on one machine, give each its own `HTTP_PORT`, and never
+set `FOURD_MCP_URL` globally: it would send every project using the
+`${FOURD_MCP_URL:-...}` pattern to one database.
+
 Known wrinkle: after closing/reopening the host project within one 4D
 instance, the start can report success without the port actually being bound;
 re-run `MCP_Initialize_Host` if `/mcp` refuses connections (quirk 10,
@@ -169,8 +180,10 @@ End case
 ```
 
 The call is idempotent — if the component's web server is already running it
-returns `{success: True; message: "MCP web server already running"}` — so it's
-safe to call again (e.g. from an admin "restart MCP" menu item). Every outcome
+returns `{success: True; port; message: "MCP web server already running"}` — so it's
+safe to call again (e.g. from an admin "restart MCP" menu item). `port` is then
+the port in use; if `HTTP_PORT` has since been changed, the message says so,
+because the new port needs a 4D restart. Every outcome
 is also appended (JSONL, via the `log_worker` worker) to
 `Logs/4d_mcp_server_log_YYYYMMDD` in the host's Logs folder, so failed starts
 are easy to find without digging through system logs.
