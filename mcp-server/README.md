@@ -22,9 +22,10 @@ MCP client (Claude Code / Desktop)
 | `src/wire.ts` | Contract v1 types, error codes, `WireError` / `TransportError` |
 | `src/client.ts` | `FourDClient` — envelope, auth header, response validation, error mapping |
 | `src/server.ts` | `buildServer()` — the 7 MCP tools, all delegating to the client |
+| `src/endpoint.ts` | Works out the endpoint URL from `FOURD_MCP_URL` / `FOURD_MCP_CONFIG` |
 | `src/index.ts` | Entry point: env config (including the default token) → stdio transport |
 | `test/fixture.ts` | Canned Half B stand-in (contract §5) for unit tests |
-| `test/unit.test.ts` | 16 tests: envelope, full error taxonomy, tool layer over in-memory MCP, default token |
+| `test/unit.test.ts` | 30 tests: envelope, full error taxonomy, tool layer over in-memory MCP, endpoint selection, default token |
 | `test/integration.test.ts` | 14 tests against a live Half B: discovery, query, CRUD round trip, call_method, gates |
 | `test/stdio-smoke.ts` | Spawns `dist/index.js` over real stdio and calls a tool |
 
@@ -51,7 +52,8 @@ server decides nothing about access.
 
 | Env var | Default | Meaning |
 |---------|---------|---------|
-| `FOURD_MCP_URL` | `http://localhost:8044/mcp` | Half B endpoint |
+| `FOURD_MCP_CONFIG` | — | Path to the host's `4D-mcp-config.pref`. Use this when 4D runs on the same machine: the endpoint becomes `http://localhost:<HTTP_PORT>/mcp`, so the port is set in one place |
+| `FOURD_MCP_URL` | `http://localhost:8044/mcp` if neither variable is set | Full endpoint URL. Needed when 4D is on another machine, is reached over HTTPS, or serves `/mcp` from the host's own web server (`HTTP_PORT` 0). Overrides `FOURD_MCP_CONFIG` |
 | `FOURD_MCP_TOKEN` | `SECRET_STAR` | Bearer token. Only needed for a component built with different tokens |
 | `FOURD_MCP_TIMEOUT_MS` | `30000` | Per-request timeout |
 
@@ -67,7 +69,7 @@ Claude Code registration:
 ```bash
 npm run build
 claude mcp add 4d-data \
-  --env FOURD_MCP_URL=http://localhost:8044/mcp \
+  --env FOURD_MCP_CONFIG="/path/to/host/Project/Sources/4D-mcp-config.pref" \
   -- node /path/to/mcp-server/dist/index.js
 ```
 
@@ -80,21 +82,28 @@ Or in a `mcpServers` JSON block (Claude Desktop etc.):
       "command": "node",
       "args": ["/path/to/mcp-server/dist/index.js"],
       "env": {
-        "FOURD_MCP_URL": "http://localhost:8044/mcp"
+        "FOURD_MCP_CONFIG": "/path/to/host/Project/Sources/4D-mcp-config.pref"
       }
     }
   }
 }
 ```
 
-### Several 4D applications
+The endpoint is chosen in this order: `FOURD_MCP_URL`, then `FOURD_MCP_CONFIG`,
+then the 8044 default. If both variables are set, the URL is used and a notice
+goes to stderr.
 
-Register one server per application, each with its own name and port:
+`FOURD_MCP_CONFIG` is read on every request, so a new `HTTP_PORT` takes effect
+once 4D has restarted, with no client reconnect. If the file is missing or
+malformed, or the port is invalid or 0, the tool call returns a `TRANSPORT:`
+error naming the file and the reason. It never falls back to 8044, which could
+reach a different database. A failed connection reports where the URL came from.
 
-```bash
-claude mcp add 4d-filebox --env FOURD_MCP_URL=http://localhost:8044/mcp -- node /path/to/mcp-server/dist/index.js
-claude mcp add 4d-orders  --env FOURD_MCP_URL=http://localhost:8045/mcp -- node /path/to/mcp-server/dist/index.js
-```
+### Several servers on one machine
+
+Give each host its own `HTTP_PORT`, and point each project's `FOURD_MCP_CONFIG`
+at that host's file. Never set `FOURD_MCP_URL` globally: it would send every
+project using the `${FOURD_MCP_URL:-...}` pattern to one database.
 
 Every host accepts the same tokens, so a wrong port still gets a valid answer,
 from the wrong database. Check `host` in `4d_get_schema_digest`.

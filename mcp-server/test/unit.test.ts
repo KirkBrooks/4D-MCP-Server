@@ -3,11 +3,17 @@
  *   node --test --import tsx test/unit.test.ts
  */
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FourDClient } from "../src/client.js";
+import { endpointFromEnv } from "../src/endpoint.js";
 import { buildServer } from "../src/server.js";
 import { TransportError, WireError } from "../src/wire.js";
 import { FIXTURE_TOKEN, startFixture, type FixtureServer } from "./fixture.js";
@@ -208,6 +214,202 @@ describe("MCP tool layer", () => {
     const result = await client.callTool({ name: "4d_get_schema_digest", arguments: {} });
     assert.equal(result.isError, true);
     assert.match(resultText(result), /^TRANSPORT: /);
+    await client.close();
+    await server.close();
+  });
+});
+
+describe("endpoint from environment", () => {
+  let dir: string;
+  let count = 0;
+
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), "4d-mcp-test-"));
+  });
+  after(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  async function configFile(content: string): Promise<string> {
+    const path = join(dir, `config-${++count}.pref`);
+    await writeFile(path, content);
+    return path;
+  }
+
+  function pref(port: unknown): string {
+    return JSON.stringify({ HTTP_PORT: { comment: "port", value: port } });
+  }
+
+  /** A client over the environment whose fetch only records the URL. */
+  function recordingClient(env: NodeJS.ProcessEnv) {
+    const urls: string[] = [];
+    const client = new FourDClient({
+      url: endpointFromEnv(env).resolve,
+      token: FIXTURE_TOKEN,
+      fetchImpl: async (input) => {
+        urls.push(String(input));
+        return new Response(JSON.stringify({ v: 1, ok: true, data: {} }));
+      },
+    });
+    return { client, urls };
+  }
+
+  async function assertConfigError(env: NodeJS.ProcessEnv, ...expected: string[]) {
+    const { client, urls } = recordingClient(env);
+    await assert.rejects(client.getSchemaDigest(), (err: unknown) => {
+      assert.ok(err instanceof TransportError);
+      for (const part of expected) {
+        assert.ok(err.message.includes(part), `'${part}' not in: ${err.message}`);
+      }
+      return true;
+    });
+    assert.deepEqual(urls, [], "no request should have been made");
+  }
+
+  it("prefers FOURD_MCP_URL, and says so when FOURD_MCP_CONFIG is also set", async () => {
+    const path = await configFile(pref(5001));
+    const { resolve, notice } = endpointFromEnv({
+      FOURD_MCP_URL: "https://remote.test/mcp",
+      FOURD_MCP_CONFIG: path,
+    });
+    const endpoint = await resolve();
+    assert.equal(endpoint.url, "https://remote.test/mcp");
+    assert.equal(endpoint.source, "FOURD_MCP_URL");
+    assert.match(notice ?? "", /both set; FOURD_MCP_URL wins and FOURD_MCP_CONFIG is ignored/);
+  });
+
+  it("uses FOURD_MCP_CONFIG when FOURD_MCP_URL is unset or blank", async () => {
+    const path = await configFile(pref(5001));
+    for (const url of [undefined, "", "  "]) {
+      const { resolve, notice } = endpointFromEnv({ FOURD_MCP_URL: url, FOURD_MCP_CONFIG: path });
+      const endpoint = await resolve();
+      assert.equal(endpoint.url, "http://localhost:5001/mcp");
+      assert.equal(endpoint.source, `HTTP_PORT in ${path} (FOURD_MCP_CONFIG)`);
+      assert.equal(notice, undefined);
+    }
+  });
+
+  it("falls back to the default when neither is set", async () => {
+    const { resolve, notice } = endpointFromEnv({});
+    const endpoint = await resolve();
+    assert.equal(endpoint.url, "http://localhost:8044/mcp");
+    assert.match(endpoint.source, /built-in default, because neither/);
+    assert.equal(notice, undefined);
+  });
+
+  it("accepts a UTF-8 BOM", async () => {
+    const path = await configFile(`\uFEFF${pref(5002)}`);
+    const endpoint = await endpointFromEnv({ FOURD_MCP_CONFIG: path }).resolve();
+    assert.equal(endpoint.url, "http://localhost:5002/mcp");
+  });
+
+  it("follows a port change between requests on one client", async () => {
+    const path = await configFile(pref(5003));
+    const { client, urls } = recordingClient({ FOURD_MCP_CONFIG: path });
+    await client.getSchemaDigest();
+    await writeFile(path, pref(5004));
+    await client.getSchemaDigest();
+    assert.deepEqual(urls, ["http://localhost:5003/mcp", "http://localhost:5004/mcp"]);
+  });
+
+  it("names a missing file by its absolute path", async () => {
+    const path = join(dir, "absent.pref");
+    await assertConfigError(
+      { FOURD_MCP_CONFIG: relative(process.cwd(), path) },
+      path,
+      "does not exist",
+    );
+  });
+
+  it("reports a file that cannot be read", async () => {
+    await assertConfigError({ FOURD_MCP_CONFIG: dir }, dir, "cannot be read");
+  });
+
+  it("reports malformed content", async () => {
+    for (const [content, reason] of [
+      ["{ not json", "is not valid JSON"],
+      ["[1]", "does not hold a JSON object"],
+      ["{}", "has no HTTP_PORT setting"],
+      [JSON.stringify({ HTTP_PORT: { comment: "port" } }), "has no HTTP_PORT setting"],
+    ]) {
+      const path = await configFile(content);
+      await assertConfigError({ FOURD_MCP_CONFIG: path }, path, reason);
+    }
+  });
+
+  it("rejects bad ports, showing the value", async () => {
+    for (const [port, shown] of [
+      ["1701", '"1701"'],
+      [17.5, "17.5"],
+      [70000, "70000"],
+    ] as const) {
+      const path = await configFile(pref(port));
+      await assertConfigError(
+        { FOURD_MCP_CONFIG: path },
+        path,
+        `invalid HTTP_PORT: ${shown}`,
+      );
+    }
+  });
+
+  it("explains port 0", async () => {
+    const path = await configFile(pref(0));
+    await assertConfigError(
+      { FOURD_MCP_CONFIG: path },
+      path,
+      "HTTP_PORT 0",
+      "host's web server serves /mcp",
+      "Set FOURD_MCP_URL",
+    );
+  });
+
+  it("does not fall back when FOURD_MCP_CONFIG is blank", async () => {
+    await assertConfigError({ FOURD_MCP_CONFIG: " " }, "FOURD_MCP_CONFIG is set but empty");
+  });
+
+  it("says where the URL came from when the connection fails", async () => {
+    // a port that was free a moment ago, so nothing is listening on it
+    const probe = createServer();
+    await new Promise<void>((done) => probe.listen(0, "127.0.0.1", done));
+    const { port } = probe.address() as AddressInfo;
+    await new Promise<void>((done) => probe.close(() => done()));
+
+    const path = await configFile(pref(port));
+    const { resolve } = endpointFromEnv({ FOURD_MCP_CONFIG: path });
+    const client = new FourDClient({ url: resolve, token: FIXTURE_TOKEN, timeoutMs: 2000 });
+    await assert.rejects(client.getSchemaDigest(), {
+      name: "TransportError",
+      message:
+        `POST http://localhost:${port}/mcp failed: fetch failed (ECONNREFUSED). ` +
+        `URL from HTTP_PORT in ${path} (FOURD_MCP_CONFIG). ` +
+        "Check that 4D is running and has been restarted since HTTP_PORT was last changed " +
+        "(4D reads it only at startup).",
+    });
+  });
+
+  it("says where the URL came from on a non-JSON body", async () => {
+    const client = new FourDClient({
+      url: endpointFromEnv({ FOURD_MCP_URL: "http://other.test/mcp" }).resolve,
+      token: FIXTURE_TOKEN,
+      fetchImpl: async () => new Response("<html></html>", { status: 404 }),
+    });
+    await assert.rejects(
+      client.getSchemaDigest(),
+      /HTTP 404 with a non-JSON body\. URL from FOURD_MCP_URL\. Check that 4D is running/,
+    );
+  });
+
+  it("surfaces a config error as an isError tool result", async () => {
+    const path = join(dir, "absent.pref");
+    const server = buildServer(recordingClient({ FOURD_MCP_CONFIG: path }).client);
+    const client = new Client({ name: "test-client", version: "0.0.0" });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(st), client.connect(ct)]);
+    const result = await client.callTool({ name: "4d_get_schema_digest", arguments: {} });
+    const content = result.content as Array<{ text: string }>;
+    assert.equal(result.isError, true);
+    assert.match(content[0].text, /^TRANSPORT: /);
+    assert.ok(content[0].text.includes(path));
     await client.close();
     await server.close();
   });
